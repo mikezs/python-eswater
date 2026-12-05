@@ -661,3 +661,33 @@ async def test_missing_account_envelopes_are_not_empty_accounts(
     client._request = fake_request  # type: ignore[method-assign]
     with pytest.raises(ApiError):
         await client.get_accounts()
+
+
+async def test_get_accounts_reuses_login_summary_once(
+    session: aiohttp.ClientSession,
+) -> None:
+    """The summary fetched during login serves the next get_accounts() only."""
+    jwt = make_jwt(exp=datetime.now(UTC) + timedelta(minutes=10))
+    c = ESWaterClient(session, "u", "p", base_url="https://api.test")
+    calls: list[str] = []
+
+    async def fake_request(method: str, path: str, **kwargs: Any) -> Any:
+        calls.append(path)
+        if "Auth/Login" in path:
+            return {"Response": {"access_token": "seed", "expires_in": "2099-01-01T00:00:00Z"}}
+        if "GetSmartAuthToken" in path:
+            return {"Id_token": jwt}
+        if "GetAccountSummary" in path:
+            return load_fixture("account_summary.json")
+        if "GetAccountDetails" in path:
+            return load_fixture("account_details.json")
+        return True
+
+    c._request = fake_request  # type: ignore[method-assign]  # noqa: SLF001
+    await c.authenticate()
+    assert sum("GetAccountSummary" in p for p in calls) == 1
+    accounts = await c.get_accounts()
+    assert accounts[0].meters[0].serial == "TESTMETER01"
+    assert sum("GetAccountSummary" in p for p in calls) == 1
+    await c.get_accounts()
+    assert sum("GetAccountSummary" in p for p in calls) == 2

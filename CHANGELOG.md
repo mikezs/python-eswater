@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versioning is [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- `get_accounts()` reuses the `GetAccountSummary` response that a login has just
+  fetched, saving one request at the first refresh and after each re-login.
+
+### Added
+- Debug log line per portal request: method, path, HTTP status (or the exception's
+  class name) and elapsed milliseconds. Query strings, headers and bodies are not logged.
+
 ## [0.1.4] - 2026-10-20
 
 ### Fixed

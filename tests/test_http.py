@@ -1,5 +1,6 @@
 """Exercise the real HTTP transport and cookie jar against a local portal."""
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 import aiohttp
@@ -11,8 +12,11 @@ from eswater import ApiError, ESWaterClient, Granularity
 
 
 @pytest.mark.parametrize("invalid_json", [False, True])
-async def test_local_portal_cookie_auth_and_usage(invalid_json: bool) -> None:
+async def test_local_portal_cookie_auth_and_usage(
+    invalid_json: bool, caplog: pytest.LogCaptureFixture
+) -> None:
     """Login cookies survive real requests, stay private, and bad JSON is typed."""
+    caplog.set_level(logging.DEBUG, logger="eswater")
     seen: list[str] = []
     jwt = make_jwt(exp=datetime.now(UTC) + timedelta(minutes=10))
 
@@ -64,7 +68,14 @@ async def test_local_portal_cookie_auth_and_usage(invalid_json: bool) -> None:
                 )
                 assert len(rows) == 3
                 assert rows[0].consumption_litres == 4.0
-            assert len(seen) == 8
+            # The login's GetAccountSummary also serves get_meters().
+            assert len(seen) == 7
+            assert seen.count("/api/Customer/GetAccountSummary") == 1
+        lines = [r.getMessage() for r in caplog.records if r.name == "eswater.client"]
+        assert len(lines) == 7
+        assert any(m.startswith("GET /api/Customer/GetAccountSummary: 200 in ") for m in lines)
+        private = ("1000000000", "TESTMETER01", "test@example.com", "seed", jwt, "personId")
+        assert not [m for m in lines for value in private if value in m]
         assert session.closed
     finally:
         await runner.cleanup()
