@@ -47,6 +47,10 @@ _LOGGER = logging.getLogger(__name__)
 
 _USAGE_DATE_FMT = "%Y-%m-%dT%H:%M:%S"
 
+# Seconds a login's GetAccountSummary may serve get_accounts(): long enough for the
+# lookup that follows authenticate(), short enough that a later one asks again.
+_LOGIN_SUMMARY_MAX_AGE = 30.0
+
 
 def _jwt_expiry(token: str) -> datetime | None:
     """Return the ``exp`` of a JWT as an aware UTC datetime (no verification)."""
@@ -101,6 +105,7 @@ class ESWaterClient:
         self._jwt_expiry: datetime | None = None
         # GetAccountSummary payload from the last login, used once by get_accounts().
         self._login_summary: Any = None
+        self._login_summary_at = 0.0
         # Serialises token refresh / re-auth so overlapping calls don't both
         # spend the single-use rotating refresh token (see docs/api.md).
         self._auth_lock = asyncio.Lock()
@@ -173,6 +178,7 @@ class ESWaterClient:
         self._login_summary = await self._request(
             "GET", ACCOUNT_SUMMARY_PATH, params={"personId": "PersonId"}
         )
+        self._login_summary_at = time.monotonic()
 
         self._profile_expiry = _parse_profile_expiry(response.get("expires_in"))
         await self._do_refresh_token()
@@ -238,9 +244,14 @@ class ESWaterClient:
     async def get_accounts(self) -> list[Account]:
         """Return all billing accounts, each populated with its meters."""
         await self._ensure_token()
-        # A login has just fetched the summary; reuse it once instead of asking again.
+        # Reuse a login's summary once, and only while recent and listing accounts.
         summary, self._login_summary = self._login_summary, None
-        if summary is None:
+        if not (
+            isinstance(summary, dict)
+            and isinstance(summary.get("Accounts"), list)
+            and summary["Accounts"]
+            and time.monotonic() - self._login_summary_at <= _LOGIN_SUMMARY_MAX_AGE
+        ):
             summary = await self._request(
                 "GET", ACCOUNT_SUMMARY_PATH, params={"personId": "PersonId"}
             )

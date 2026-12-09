@@ -6,8 +6,9 @@ All notable changes to this project are documented here. Format loosely follows
 ## [Unreleased]
 
 ### Changed
-- `get_accounts()` reuses the `GetAccountSummary` response that a login has just
-  fetched, saving one request at the first refresh and after each re-login.
+- `get_accounts()` reuses the `GetAccountSummary` response from a login only when it
+  runs straight after that login (within 30 seconds) and the response lists accounts;
+  otherwise it requests a fresh summary as before. Saves one request per such lookup.
 
 ### Added
 - Debug log line per portal request: method, path, HTTP status (or the exception's

@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
+import time
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Any
@@ -19,6 +21,7 @@ import pytest
 from conftest import load_fixture, make_jwt
 
 from eswater.client import (
+    _LOGIN_SUMMARY_MAX_AGE,
     ESWaterClient,
     _expired,
     _jwt_expiry,
@@ -691,3 +694,82 @@ async def test_get_accounts_reuses_login_summary_once(
     assert sum("GetAccountSummary" in p for p in calls) == 1
     await c.get_accounts()
     assert sum("GetAccountSummary" in p for p in calls) == 2
+
+
+def _summary_counting_request(calls: list[str], fresh: Any) -> Any:
+    async def fake_request(method: str, path: str, **kwargs: Any) -> Any:
+        calls.append(path)
+        if "GetAccountSummary" in path:
+            return fresh
+        if "GetAccountDetails" in path:
+            return load_fixture("account_details.json")
+        return True
+
+    return fake_request
+
+
+@pytest.mark.parametrize("kept", [{}, {"Message": ""}, {"Accounts": None}, [], {"Accounts": []}])
+async def test_get_accounts_fetches_fresh_summary_when_kept_one_unusable(
+    client: ESWaterClient, kept: Any
+) -> None:
+    """A kept summary without accounts is discarded and a fresh one decides."""
+    calls: list[str] = []
+    client._login_summary = kept  # noqa: SLF001
+    client._login_summary_at = time.monotonic()  # noqa: SLF001
+    client._request = _summary_counting_request(  # type: ignore[method-assign]  # noqa: SLF001
+        calls, load_fixture("account_summary.json")
+    )
+    accounts = await client.get_accounts()
+    assert [a.account_id for a in accounts] == ["1000000000"]
+    assert accounts[0].meters[0].serial == "TESTMETER01"
+    assert sum("GetAccountSummary" in p for p in calls) == 1
+    assert client._login_summary is None  # noqa: SLF001
+
+
+async def test_get_accounts_fetches_fresh_summary_when_kept_one_stale(
+    client: ESWaterClient,
+) -> None:
+    calls: list[str] = []
+    client._login_summary = {"Accounts": [{"AccountID": "1", "PremiseID": "10"}]}  # noqa: SLF001
+    client._login_summary_at = time.monotonic() - _LOGIN_SUMMARY_MAX_AGE - 1  # noqa: SLF001
+    client._request = _summary_counting_request(  # type: ignore[method-assign]  # noqa: SLF001
+        calls, load_fixture("account_summary.json")
+    )
+    accounts = await client.get_accounts()
+    assert [a.account_id for a in accounts] == ["1000000000"]
+    assert sum("GetAccountSummary" in p for p in calls) == 1
+
+
+async def test_get_accounts_uses_fresh_kept_summary_once(client: ESWaterClient) -> None:
+    calls: list[str] = []
+    client._login_summary = load_fixture("account_summary.json")  # noqa: SLF001
+    client._login_summary_at = time.monotonic()  # noqa: SLF001
+    client._request = _summary_counting_request(  # type: ignore[method-assign]  # noqa: SLF001
+        calls, {"Accounts": [{"AccountID": "1", "PremiseID": "10"}]}
+    )
+    assert [a.account_id for a in await client.get_accounts()] == ["1000000000"]
+    assert not [p for p in calls if "GetAccountSummary" in p]
+    assert [a.account_id for a in await client.get_accounts()] == ["1"]
+    assert sum("GetAccountSummary" in p for p in calls) == 1
+
+
+async def test_fresh_summary_fallback_logs_no_identifiers(
+    client: ESWaterClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="eswater")
+    client._login_summary = {"Message": ""}  # noqa: SLF001
+    client._login_summary_at = time.monotonic()  # noqa: SLF001
+
+    def _request(method: str, url: str, **_kwargs: Any) -> _FakeResponse:
+        if "GetAccountSummary" in url:
+            return _FakeResponse(200, json_data=load_fixture("account_summary.json"))
+        if "GetAccountDetails" in url:
+            return _FakeResponse(200, json_data=load_fixture("account_details.json"))
+        return _FakeResponse(200, json_data=True)
+
+    client._session.request = _request  # type: ignore[method-assign]  # noqa: SLF001
+    await client.get_accounts()
+    lines = [r.getMessage() for r in caplog.records if r.name == "eswater.client"]
+    assert any(m.startswith("GET /api/Customer/GetAccountSummary: 200 in ") for m in lines)
+    private = ("1000000000", "2000000000", "TESTMETER01", "you@example.com", "personId")
+    assert not [m for m in lines for value in private if value in m]
