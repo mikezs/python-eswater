@@ -11,9 +11,13 @@ on:
         options: [patch, minor, major]
         default: patch
       dry_run:
-        description: Validate the token and proposed release without pushing or publishing
+        description: Validate the build and any proposed tag without pushing or publishing
         type: boolean
         default: true
+      existing_tag:
+        description: Existing release tag to publish (leave blank to prepare a new version)
+        type: string
+        default: ""
   push:
     tags: ["v*"]
 
@@ -26,25 +30,53 @@ permissions:
 
 jobs:
   prepare:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.new }}
       artifact: ${{ steps.source.outputs.artifact-id }}
+      sha: ${{ steps.target.outputs.sha }}
+      tag: ${{ steps.target.outputs.tag }}
     steps:
-      - name: Check branch
-        run: test "$GITHUB_REF" = refs/heads/main || { echo "::error::Run releases from main"; exit 1; }
+      - name: Resolve release source
+        id: target
+        env:
+          EXISTING_TAG: ${{ inputs.existing_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$GITHUB_SHA
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            tag=$GITHUB_REF_NAME
+          else
+            test "$GITHUB_REF" = refs/heads/main || { echo "::error::Run releases from main"; exit 1; }
+            tag=$EXISTING_TAG
+            if [[ -n $tag ]]; then
+              [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+                echo "::error::Expected an existing tag in vMAJOR.MINOR.PATCH form"
+                exit 1
+              }
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+              relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA" --jq .status)
+              [[ $relation == ahead || $relation == identical ]] || {
+                echo "::error::The release tag must point to a commit on main"
+                exit 1
+              }
+            fi
+          fi
+          printf 'sha=%s\ntag=%s\n' "$sha" "$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.target.outputs.tag == ''
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ steps.target.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: steps.target.outputs.tag == ''
         with:
           python-version: "3.13"
       - name: Prepare version
         id: version
+        if: steps.target.outputs.tag == ''
         env:
           BUMP: ${{ inputs.bump }}
         run: |
@@ -78,6 +110,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: source
+        if: steps.target.outputs.tag == ''
         with:
           name: release-version-files
           path: |
@@ -87,7 +120,6 @@ jobs:
           retention-days: 7
   build:
     needs: prepare
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.prepare.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -96,10 +128,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: github.event_name == 'workflow_dispatch'
+        if: needs.prepare.outputs.artifact != ''
         with:
           artifact-ids: ${{ needs.prepare.outputs.artifact }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -107,7 +139,7 @@ jobs:
           python-version: "3.13"
       - name: Verify package version
         env:
-          EXPECTED_TAG: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', needs.prepare.outputs.version) }}
+          EXPECTED_TAG: ${{ needs.prepare.outputs.tag || format('v{0}', needs.prepare.outputs.version) }}
         run: |
           python - <<'PY'
           import os
@@ -139,7 +171,7 @@ jobs:
           retention-days: 7
   tag:
     needs: [prepare, build]
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.existing_tag == ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -209,7 +241,7 @@ jobs:
           fi
   publish_pypi:
     needs: build
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (inputs.existing_tag != '' && !inputs.dry_run)
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -221,8 +253,8 @@ jobs:
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
   release:
-    needs: [build, publish_pypi]
-    if: github.event_name == 'push'
+    needs: [prepare, build, publish_pypi]
+    if: github.event_name == 'push' || (inputs.existing_tag != '' && !inputs.dry_run)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -234,4 +266,5 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "${GITHUB_REF_NAME#v}" --generate-notes dist/*
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release create "$RELEASE_TAG" --verify-tag --title "${RELEASE_TAG#v}" --generate-notes dist/*

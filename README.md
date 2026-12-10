@@ -113,6 +113,12 @@ PyPI and GitHub publishing jobs download the same verified distributions by
 artifact ID. PyPI uses **trusted publishing**. Manual version commits and
 matching `vX.Y.Z` tags also work.
 
+If a tag exists and neither registry has published it, enter that tag in
+**existing_tag** when running **Release** on **main**. Leave **dry_run** checked
+to validate and build that tagged commit first. Uncheck it to publish the tag
+without creating a version commit or a new tag. If PyPI already has the release
+and GitHub publishing failed, re-run only the failed job.
+
 ### Release token
 
 Create a **fine-grained personal access token** owned by `mikezs`, with access
