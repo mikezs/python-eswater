@@ -267,4 +267,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-        run: gh release create "$RELEASE_TAG" --verify-tag --title "${RELEASE_TAG#v}" --generate-notes dist/*
+        run: |
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "${RELEASE_TAG#v}" --generate-notes dist/*
