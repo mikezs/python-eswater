@@ -708,11 +708,23 @@ def _summary_counting_request(calls: list[str], fresh: Any) -> Any:
     return fake_request
 
 
-@pytest.mark.parametrize("kept", [{}, {"Message": ""}, {"Accounts": None}, [], {"Accounts": []}])
+@pytest.mark.parametrize(
+    "kept",
+    [
+        {},
+        {"Message": ""},
+        {"Accounts": None},
+        [],
+        {"Accounts": []},
+        {"Accounts": [{}]},
+        {"Accounts": [None]},
+        {"Accounts": [{"AccountID": "1", "PremiseID": "10"}, None]},
+    ],
+)
 async def test_get_accounts_fetches_fresh_summary_when_kept_one_unusable(
     client: ESWaterClient, kept: Any
 ) -> None:
-    """A kept summary without accounts is discarded and a fresh one decides."""
+    """A kept summary without usable accounts is discarded and a fresh one decides."""
     calls: list[str] = []
     client._login_summary = kept  # noqa: SLF001
     client._login_summary_at = time.monotonic()  # noqa: SLF001

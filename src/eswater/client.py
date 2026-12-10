@@ -244,21 +244,28 @@ class ESWaterClient:
     async def get_accounts(self) -> list[Account]:
         """Return all billing accounts, each populated with its meters."""
         await self._ensure_token()
-        # Reuse a login's summary once, and only while recent and listing accounts.
+        # Reuse a login's summary once, only while recent and listing accounts that parse.
         summary, self._login_summary = self._login_summary, None
-        if not (
+        accounts: list[Account] | None = None
+        if (
             isinstance(summary, dict)
             and isinstance(summary.get("Accounts"), list)
             and summary["Accounts"]
             and time.monotonic() - self._login_summary_at <= _LOGIN_SUMMARY_MAX_AGE
         ):
+            try:
+                accounts = [Account.from_summary(a) for a in summary["Accounts"]]
+            except (KeyError, ValueError, TypeError, AttributeError):
+                accounts = None  # unparsable: fall through to a fresh request
+        if accounts is None:
             summary = await self._request(
                 "GET", ACCOUNT_SUMMARY_PATH, params={"personId": "PersonId"}
             )
         try:
-            if not isinstance(summary, dict) or "Accounts" not in summary:
-                raise ValueError("Missing Accounts field.")
-            accounts = [Account.from_summary(a) for a in summary.get("Accounts") or []]
+            if accounts is None:
+                if not isinstance(summary, dict) or "Accounts" not in summary:
+                    raise ValueError("Missing Accounts field.")
+                accounts = [Account.from_summary(a) for a in summary.get("Accounts") or []]
             for account in accounts:
                 # The portal session is bound to a single account at a time
                 # (GetAccountSummary bound it during authenticate()); re-bind
