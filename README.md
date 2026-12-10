@@ -106,11 +106,12 @@ tests and package build without changing GitHub or publishing. Uncheck it to
 release. Add the relevant changelog notes before running a real release.
 
 The manual workflow updates `pyproject.toml` and `src/eswater/__init__.py`,
-validates/builds, commits the version bump, waits for CI on that exact commit,
-then pushes its version tag. The tag-triggered run of the same workflow validates
-again, publishes through **PyPI trusted publishing**, and creates the GitHub
-release. There is no PyPI API token to configure. Manual version commits and
-matching `vX.Y.Z` tags still work.
+tests and builds with read-only repository access, then commits the version bump.
+It waits for CI on that exact commit before pushing the version tag. The
+tag-triggered run tests and builds the tagged source in a read-only job. The
+PyPI and GitHub publishing jobs download the same verified distributions by
+artifact ID. PyPI uses **trusted publishing**. Manual version commits and
+matching `vX.Y.Z` tags also work.
 
 ### Release token
 
@@ -129,13 +130,12 @@ remote CI result before tagging. A failed/timed-out CI run leaves a version comm
 on main but creates no tag or release; inspect/fix it before preparing another
 release, or tag that exact commit manually once its checks pass.
 
-`RELEASE_TOKEN` is used only for the manual workflow's checkout/git pushes (and
-the initial authentication check). Unlike pushes using `GITHUB_TOKEN`, these
-pushes trigger the CI and tag-release workflows. The built-in token has
-`actions: read` to wait for CI, and is used with `contents: write` only in the
-tag publisher to create the GitHub release; PyPI uses OIDC. The dry run also
-tests Git push authentication with `git push --dry-run`; it does not prove a real
-protected-branch update, which still depends on the owner's configured bypass.
+The manual tagging job uses `RELEASE_TOKEN` for its authentication check and
+Git pushes. Those pushes trigger the CI and tag-release workflows. The built-in
+token uses `actions: read` while waiting for CI and `contents: write` in the
+GitHub release job. Only the PyPI job can request an OIDC token. The dry run
+tests Git push authentication with `git push --dry-run`. A real protected-branch
+update depends on the owner's configured bypass.
 
 ## Disclaimer
 

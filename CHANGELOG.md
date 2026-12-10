@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versioning is [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.1.5] - 2026-12-10
 
 ### Changed
 - `get_accounts()` reuses the `GetAccountSummary` response from a login only when it
